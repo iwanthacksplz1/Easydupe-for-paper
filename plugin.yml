@@ -1,0 +1,6 @@
+name: EasyDupe
+version: 1.2.0
+main: net.spiderboy.easydupepaper.EasyDupePaper
+api-version: '1.21'
+author: spiderboy
+description: Duplicates a shulker box when a piston pushes an End Rod into it.
