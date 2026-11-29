@@ -1,0 +1,6 @@
+name: EasyDupe
+version: 1.0-paper
+main: net.spiderboy.easydupepaper.EasyDupePaper
+api-version: '1.21'
+author: spiderboy (Paper port)
+description: Paper port of EasyDupe 1.0 - shulker box duplication beside End Rods.
