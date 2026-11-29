@@ -110,7 +110,10 @@ public final class EasyDupePaper extends JavaPlugin implements Listener {
     }
 
     private boolean isShulkerBox(Material material) {
-        return material.name().endsWith("_SHULKER_BOX");
+        // The uncolored vanilla Shulker Box is named exactly SHULKER_BOX,
+        // while colored variants are named PURPLE_SHULKER_BOX, etc.
+        return material == Material.SHULKER_BOX
+                || material.name().endsWith("_SHULKER_BOX");
     }
 
     private String describe(Block block) {
