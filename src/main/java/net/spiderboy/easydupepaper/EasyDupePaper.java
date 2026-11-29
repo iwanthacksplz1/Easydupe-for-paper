@@ -1,86 +1,119 @@
 package net.spiderboy.easydupepaper;
 
+import java.util.List;
+import java.util.logging.Logger;
+
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.block.ShulkerBox;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.ShulkerBox;
 import org.bukkit.entity.Item;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.util.Vector;
 
-import java.util.List;
-
-/**
- * EasyDupe Paper port. The trigger is a piston extension that moves an End Rod
- * toward a shulker box, with the shulker box occupying the next block in the
- * piston movement direction. The shulker's complete block-state inventory is
- * copied into the dropped item before the original block is removed.
- */
 public final class EasyDupePaper extends JavaPlugin implements Listener {
+    private Logger log;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        log = getLogger();
         getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("EasyDupe enabled.");
+        log.info("EasyDupe enabled. Diagnostic detection is active.");
+        log.info("Debug logging: " + getConfig().getBoolean("debug", true));
     }
 
-    @EventHandler(ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onPistonExtend(BlockPistonExtendEvent event) {
         if (!getConfig().getBoolean("enabled", true)) return;
 
-        BlockFace pushDirection = event.getDirection();
+        boolean debug = getConfig().getBoolean("debug", true);
+        if (event.isCancelled()) {
+            if (debug) log.info("[Debug] Ignored cancelled piston extension at " + describe(event.getBlock()));
+            return;
+        }
+
+        BlockFace direction = event.getDirection();
         List<Block> movedBlocks = event.getBlocks();
+        if (debug) {
+            log.info("[Debug] Piston extension: piston=" + describe(event.getBlock())
+                    + ", type=" + event.getBlock().getType()
+                    + ", direction=" + direction
+                    + ", moved-block-count=" + movedBlocks.size());
+            for (Block moved : movedBlocks) {
+                log.info("[Debug] Moved block: " + moved.getType() + " at " + describe(moved));
+            }
+        }
 
         for (Block moved : movedBlocks) {
             if (moved.getType() != Material.END_ROD) continue;
 
-            // The End Rod is being pushed toward the shulker box.
-            Block target = moved.getRelative(pushDirection);
-            if (!isShulkerBox(target.getType())) continue;
-
-            if (!(target.getState() instanceof ShulkerBox shulkerState)) continue;
-
-            ItemStack duplicatedBox = createShulkerItem(target.getType(), shulkerState);
-            if (duplicatedBox == null) {
-                getLogger().warning("Could not copy shulker box data; leaving the block untouched.");
-                return;
+            Block target = moved.getRelative(direction);
+            if (debug) {
+                log.info("[Debug] Found End Rod at " + describe(moved)
+                        + "; block beyond it is " + target.getType() + " at " + describe(target));
             }
 
-            // Remove the original block and drop two identical, fully populated boxes.
-            // The item meta stores the ShulkerBox block state, including its inventory.
-            target.setType(Material.AIR, false);
-            Item dropped = target.getWorld().dropItemNaturally(
-                    target.getLocation().add(0.5, 0.5, 0.5), duplicatedBox);
-            dropped.setVelocity(dropped.getVelocity().multiply(0));
+            if (!isShulkerBox(target.getType())) continue;
+            BlockState state = target.getState();
+            if (!(state instanceof ShulkerBox shulker)) {
+                if (debug) log.warning("[Debug] Target material looked like a Shulker Box, but its state was not ShulkerBox.");
+                continue;
+            }
 
-            ItemStack secondCopy = duplicatedBox.clone();
-            target.getWorld().dropItemNaturally(
-                    target.getLocation().add(0.5, 0.5, 0.5), secondCopy);
+            ItemStack firstCopy = createShulkerItem(target.getType(), shulker);
+            if (firstCopy == null) {
+                log.warning("Could not copy Shulker Box data; leaving the block untouched.");
+                return;
+            }
+            ItemStack secondCopy = firstCopy.clone();
+
+            Material shulkerMaterial = target.getType();
+            String shulkerLocation = describe(target);
+            Location dropLocation = target.getLocation().add(0.5, 0.5, 0.5);
+            target.setType(Material.AIR, false);
+            Item first = target.getWorld().dropItem(dropLocation, firstCopy);
+            Item second = target.getWorld().dropItem(dropLocation, secondCopy);
+            first.setVelocity(new Vector(0, 0, 0));
+            second.setVelocity(new Vector(0, 0, 0));
+
+            log.info("Duplicated " + shulkerMaterial + " at " + shulkerLocation + ".");
             return;
         }
+
+        if (debug) log.info("[Debug] No End Rod + Shulker Box match found in this piston event.");
     }
 
-    private ItemStack createShulkerItem(Material material, ShulkerBox sourceState) {
-        ItemStack result = new ItemStack(material, 1);
-        if (!(result.getItemMeta() instanceof BlockStateMeta meta)) return null;
+    private ItemStack createShulkerItem(Material material, ShulkerBox source) {
+        ItemStack item = new ItemStack(material, 1);
+        ItemMeta rawMeta = item.getItemMeta();
+        if (!(rawMeta instanceof BlockStateMeta meta)) return null;
+        BlockState rawState = meta.getBlockState();
+        if (!(rawState instanceof ShulkerBox destination)) return null;
 
-        BlockState itemState = meta.getBlockState();
-        if (!(itemState instanceof ShulkerBox itemShulker)) return null;
-
-        itemShulker.getInventory().setContents(sourceState.getInventory().getContents());
-        itemShulker.setCustomName(sourceState.getCustomName());
-        meta.setBlockState(itemShulker);
-        result.setItemMeta(meta);
-        return result;
+        Inventory destinationInventory = destination.getInventory();
+        destinationInventory.setContents(source.getInventory().getContents());
+        destination.setCustomName(source.getCustomName());
+        meta.setBlockState(destination);
+        item.setItemMeta(meta);
+        return item;
     }
 
     private boolean isShulkerBox(Material material) {
         return material.name().endsWith("_SHULKER_BOX");
+    }
+
+    private String describe(Block block) {
+        return block.getWorld().getName() + " " + block.getX() + "," + block.getY() + "," + block.getZ();
     }
 }
